@@ -1,0 +1,164 @@
+// THUNDERSTRIKE CUP — render.js
+// The draw: fixed-timestep state + render interpolation lerp(prev, cur,
+// alpha), camera punch-in on thunder goals, shake, hit-stop flash, ball
+// trail + shadow + height, GOAL graphic + replay strip, crowd + confetti.
+import { BALL, PITCH, TEAMS } from './config.js';
+import { drawPitch } from './pitch.js';
+import { drawCrowd, drawParticles } from './crowd.js';
+import { drawTicker } from './commentary.js';
+import {
+  drawBanner, drawFullTime, drawGauge, drawPaused, drawPenaltyHud,
+  drawScoreboard, drawSetPieceHud, drawStaminaBar, drawTeamSheet, drawTitle,
+} from './hud.js';
+import { carrierOf } from './players.js';
+
+export const SCREEN_TITLE = 'title';
+export const SCREEN_PLAY = 'play';
+export const SCREEN_OVER = 'fulltime';
+
+function lerp(a, b, t) { return a + (b - a) * t; }
+
+function drawPlayer(ctx, p, ix, iy, m, ui) {
+  const team = TEAMS[p.team];
+  // Shadow.
+  ctx.fillStyle = 'rgba(0,0,0,0.30)';
+  ctx.beginPath(); ctx.ellipse(ix, iy + 10, 13, 5, 0, 0, Math.PI * 2); ctx.fill();
+  // Kit: circle + trim ring + number. Captain wears the "S" marker.
+  ctx.fillStyle = team.kit;
+  ctx.beginPath(); ctx.arc(ix, iy, 13, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = team.trim; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.arc(ix, iy, 13, 0, Math.PI * 2); ctx.stroke();
+  ctx.fillStyle = team.trim === '#ffffff' ? '#0b3d91' : '#ffffff';
+  ctx.font = 'bold 12px Arial, sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(String(p.num), ix, iy + 0.5);
+  if (p.captain) {
+    ctx.fillStyle = '#ffd34d';
+    ctx.font = 'bold 11px Arial, sans-serif';
+    ctx.fillText('★ S', ix, iy - 22);
+  }
+  // Facing tick.
+  ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(ix, iy); ctx.lineTo(ix + p.faceX * 17, iy + p.faceY * 17); ctx.stroke();
+  // Controlled player: white ring + arrow.
+  if (p.id === m.activeId && m.screen === 'play') {
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(ix, iy, 18, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.moveTo(ix, iy - 26); ctx.lineTo(ix - 6, iy - 34); ctx.lineTo(ix + 6, iy - 34); ctx.closePath(); ctx.fill();
+  }
+  // Knocked down: grey ring.
+  if (m.time < p.downUntil) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(ix, iy, 20, 0, Math.PI * 2); ctx.stroke();
+  }
+  // Stamina bar.
+  drawStaminaBar(ctx, { x: ix, y: iy, stamina: p.stamina });
+}
+
+function drawBall(ctx, m, alpha) {
+  const b = m.ball;
+  const ix = lerp(b.px, b.x, alpha);
+  const iy = lerp(b.py, b.y, alpha);
+  // Trail: the ball reads at speed.
+  const trail = m.replayTrail.slice(-14);
+  trail.forEach((t, i) => {
+    ctx.globalAlpha = (i / trail.length) * 0.35;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(t.x, t.y, 3 + i * 0.15, 0, Math.PI * 2); ctx.fill();
+  });
+  ctx.globalAlpha = 1;
+  // Shadow shrinks as the ball rises (z).
+  const shadowScale = 1 - Math.min(0.55, (b.z / 120) * 0.55);
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.beginPath(); ctx.ellipse(ix, iy + 6, 8 * shadowScale, 3.5 * shadowScale, 0, 0, Math.PI * 2); ctx.fill();
+  // Ball: white with a dark pentagon dot, drawn z px above its shadow.
+  const by = iy - b.z;
+  const glow = b.lastShot && b.lastShot.thunder && b.owner === null;
+  if (glow) {
+    ctx.fillStyle = 'rgba(255,180,40,0.5)';
+    ctx.beginPath(); ctx.arc(ix, by, 15, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.arc(ix, by, BALL.radius, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#1a1a1a'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.arc(ix, by, BALL.radius, 0, Math.PI * 2); ctx.stroke();
+  ctx.fillStyle = '#1a1a1a';
+  ctx.beginPath(); ctx.arc(ix - 2, by - 1, 2.2, 0, Math.PI * 2); ctx.fill();
+}
+
+function drawAim(ctx, m, ui) {
+  if (m.screen !== 'play' || !ui) return;
+  const carrier = carrierOf(m.players, m.ball);
+  if (!carrier || carrier.team !== 'wasps' || carrier.id !== m.activeId) return;
+  const fx = carrier.x; const fy = carrier.y;
+  ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+  ctx.setLineDash([6, 6]); ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(fx, fy); ctx.lineTo(ui.mouseX, ui.mouseY); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = '#ffd34d';
+  ctx.beginPath(); ctx.arc(ui.mouseX, ui.mouseY, 5, 0, Math.PI * 2); ctx.fill();
+  if (ui.shootHeld) {
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    ctx.fillRect(fx - 30, fy - 34, 60, 8);
+    ctx.fillStyle = ui.shootPower > 0.75 ? '#ff3860' : '#ffc233';
+    ctx.fillRect(fx - 29, fy - 33, 58 * ui.shootPower, 6);
+  }
+}
+
+export function drawGame(ctx, m, alpha, time, parts, ui) {
+  ctx.save();
+  // Camera: 1.06x punch-in on thunder goals + shake 0.1-0.3 s.
+  let scale = 1; let tx = 0; let ty = 0;
+  if (m.banner && m.banner.kind === 'goal' && m.banner.sub.includes('THUNDER')) {
+    scale = 1.06;
+    tx = 640 - 640 * scale; ty = 360 - 360 * scale;
+  }
+  if (time < m.shakeUntil) {
+    tx += (Math.random() - 0.5) * 10; ty += (Math.random() - 0.5) * 10;
+  }
+  ctx.translate(tx, ty);
+  ctx.scale(scale, scale);
+
+  drawPitch(ctx, time);
+  drawCrowd(ctx, time, m.crowd, m.screen === 'goal');
+
+  if (m.screen === 'title') { ctx.restore(); drawTitle(ctx, m); return; }
+  if (m.screen === 'teamsheet') { ctx.restore(); drawTeamSheet(ctx, m); return; }
+
+  // Set-piece wall.
+  if (m.screen === 'setpiece') {
+    for (const w of m.setPieceWall) {
+      ctx.fillStyle = TEAMS.herons.kit;
+      ctx.beginPath(); ctx.arc(w.x, w.y, 13, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(w.x, w.y, 13, 0, Math.PI * 2); ctx.stroke();
+    }
+  }
+
+  // Players (interpolated) + ball.
+  for (const p of m.players) {
+    drawPlayer(ctx, p, lerp(p.px, p.x, alpha), lerp(p.py, p.y, alpha), m, ui);
+  }
+  drawBall(ctx, m, alpha);
+  drawParticles(ctx, parts);
+  drawAim(ctx, m, ui);
+  ctx.restore();
+
+  // HUD + screens — screen space, never zoomed or shaken.
+  drawScoreboard(ctx, m);
+  drawGauge(ctx, m);
+  if (m.screen === 'goal' || (m.banner && m.time < m.banner.until)) drawBanner(ctx, m);
+  if (m.screen === 'fulltime') drawFullTime(ctx, m);
+  if (m.screen === 'paused') drawPaused(ctx);
+  if (m.screen === 'penalties') drawPenaltyHud(ctx, m);
+  if (m.screen === 'setpiece') drawSetPieceHud(ctx, m);
+  if (m.time < m.commentaryUntil && m.commentary) drawTicker(ctx, m.commentary, time);
+  // Help line during play.
+  if (m.screen === 'play') {
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.font = '13px Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('Click/Space pass · J shoot (hold = power) · L+shoot SPECIAL · K tackle · P pause · R restart', 640, 712);
+  }
+}
