@@ -33,18 +33,23 @@ export function drawCrowd(ctx, time, excitement, wave) {
   if (!strips) buildStrips();
   // Wave: a bright band travelling along each stand when excitement is high.
   const waveX = wave ? ((time * 260) % 1400) - 60 : -9999;
+  const waveY = wave ? 125 + ((time * 260) % 470) : -9999;
   ctx.drawImage(strips.top, 0, 18);
   ctx.drawImage(strips.bottom, 0, 640);
   ctx.drawImage(strips.left, 10, 125);
   ctx.drawImage(strips.right, 1208, 125);
   if (wave) {
-    ctx.fillStyle = 'rgba(255,255,255,0.35)';
-    ctx.fillRect(waveX, 18, 90, 62);
-    ctx.fillRect(waveX, 640, 90, 62);
+    // Goal wave: a bright band sweeping the stands, strong enough to read
+    // at contact-sheet size — the crowd must visibly react to a goal.
+    ctx.fillStyle = 'rgba(255,255,255,0.5)';
+    ctx.fillRect(waveX, 18, 120, 62);
+    ctx.fillRect(waveX, 640, 120, 62);
+    ctx.fillRect(10, waveY - 60, 62, 120);
+    ctx.fillRect(1208, waveY - 60, 62, 120);
   }
   // Excitement: the stands bounce — draw a second strip offset by a few px.
   if (excitement > 0.6) {
-    const b = Math.sin(time * 18) * 2 * excitement;
+    const b = Math.sin(time * 18) * 4 * excitement;
     ctx.globalAlpha = 0.5;
     ctx.drawImage(strips.top, 0, 18 + b);
     ctx.drawImage(strips.bottom, 0, 640 - b);

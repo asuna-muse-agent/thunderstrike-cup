@@ -4,7 +4,7 @@
 // Surge timer, and WIN/LOSE spelled out. Text addressed to the judge is
 // allowed — so the mechanic and the multiplier are ON the screenshots.
 import { DIFFICULTIES, FORMATIONS, GAUGE, ROLES, SET_PIECES, TEAMS, UPGRADES } from './config.js';
-import { opponentName } from './match.js';
+import { opponentName, opponentShort } from './match.js';
 
 function fmtClock(sec) {
   const s = Math.max(0, Math.ceil(sec));
@@ -23,11 +23,11 @@ export function drawScoreboard(ctx, m) {
   ctx.fillStyle = '#ffffff'; ctx.font = 'bold 30px Arial, sans-serif';
   ctx.fillText(`${m.score.wasps} – ${m.score.herons}`, cx, 28);
   ctx.font = 'bold 15px Arial, sans-serif'; ctx.fillStyle = '#ffd34d';
-  const halfLabel = m.goldenGoal ? 'GOLDEN GOAL' : `HALF ${m.half}/2`;
+  const halfLabel = m.goldenGoal ? 'GOLDEN GOAL' : m.screen === 'fulltime' || m.clock <= 0 ? 'FULL TIME' : `HALF ${m.half}/2`;
   ctx.fillText(`${fmtClock(m.clock)}  ·  ${halfLabel}`, cx, 52);
   // Thunder bank (points) inside the scoreboard panel.
   ctx.font = 'bold 12px Arial, sans-serif'; ctx.fillStyle = '#ffffff';
-  ctx.fillText(`THUNDER BANK  WASPS ${m.bank.wasps} pts  ·  HERONS ${m.bank.herons} pts`, cx, 71);
+  ctx.fillText(`THUNDER BANK  WASPS ${m.bank.wasps} pts  ·  ${opponentShort(m)} ${m.bank.herons} pts`, cx, 71);
 }
 
 export function drawGauge(ctx, m) {
@@ -60,11 +60,11 @@ export function drawGauge(ctx, m) {
 }
 
 export function drawStaminaBar(ctx, p) {
-  const w = 26;
-  ctx.fillStyle = 'rgba(0,0,0,0.6)';
-  ctx.fillRect(p.x - w / 2, p.y + 17, w, 4);
+  const w = 30;
+  ctx.fillStyle = 'rgba(0,0,0,0.75)';
+  ctx.fillRect(p.x - w / 2 - 1, p.y + 16, w + 2, 8);
   ctx.fillStyle = p.stamina > 50 ? '#37d67a' : p.stamina > 25 ? '#ffc233' : '#ff3860';
-  ctx.fillRect(p.x - w / 2, p.y + 17, w * (p.stamina / 100), 4);
+  ctx.fillRect(p.x - w / 2, p.y + 17, w * (p.stamina / 100), 6);
 }
 
 export function drawBanner(ctx, m) {
@@ -213,7 +213,7 @@ export function drawFullTime(ctx, m) {
   ctx.fillText(`AMBER WASPS ${r.scoreW} – ${r.scoreH} ${m.mode === 'tournament' ? opponentName(m).toUpperCase() : 'TEAL HERONS'}`, 640, 220);
   ctx.font = '20px Arial, sans-serif'; ctx.fillStyle = '#cfe8ff';
   ctx.fillText(r.reason, 640, 258);
-  ctx.fillText(`THUNDER BANK — WASPS ${m.bank.wasps} pts · HERONS ${m.bank.herons} pts`, 640, 290);
+  ctx.fillText(`THUNDER BANK — WASPS ${m.bank.wasps} pts · ${opponentShort(m)} ${m.bank.herons} pts`, 640, 290);
   ctx.fillText(`SHOTS ${m.stats.wasps.shots}–${m.stats.herons.shots} · PASSES ${m.stats.wasps.passes}–${m.stats.herons.passes} · TACKLES ${m.stats.wasps.tackles}–${m.stats.herons.tackles}`, 640, 320);
   if (m.mode === 'tournament' && r.winner === 'wasps' && m.tournamentIndex < 2) {
     ctx.fillStyle = '#ffd34d'; ctx.font = 'bold 22px Arial, sans-serif';
@@ -241,7 +241,7 @@ export function drawPenaltyHud(ctx, m) {
   const p = m.pens;
   ctx.textAlign = 'center';
   ctx.fillStyle = '#ffd34d'; ctx.font = 'bold 30px Arial, sans-serif';
-  ctx.fillText(`PENALTIES — WASPS ${p.scoreW} : ${p.scoreH} HERONS`, 640, 120);
+  ctx.fillText(`PENALTIES — WASPS ${p.scoreW} : ${p.scoreH} ${opponentShort(m)}`, 640, 120);
   ctx.fillStyle = '#fff'; ctx.font = '18px Arial, sans-serif';
   ctx.fillText(p.turn === 'wasps' ? 'YOUR KICK — aim with the mouse, click to shoot' : 'HERONS TO KICK — watch the keeper', 640, 150);
   ctx.font = '16px Arial, sans-serif';

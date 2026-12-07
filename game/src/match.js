@@ -55,6 +55,11 @@ export function opponentName(m) {
   return m.mode === 'tournament' ? m.tournament[m.tournamentIndex].opponent : 'TEAL HERONS';
 }
 
+// Short form for the Thunder Bank / penalty lines: FOXES, HERONS, COBRAS…
+export function opponentShort(m) {
+  return opponentName(m).split(' ').pop();
+}
+
 export function kickoffReset(m, team) {
   const fresh = makeSquads(m.formation);
   for (let i = 0; i < m.players.length; i += 1) {
@@ -131,7 +136,7 @@ function endMatch(m, winner, reason) {
   m.result = { winner: finalWinner, scoreW: w, scoreH: h, reason };
   m.screen = 'fulltime';
   emit(m, finalWinner === 'wasps' ? 'win' : finalWinner === 'herons' ? 'lose' : 'draw');
-  say(m, finalWinner === 'wasps' ? 'FULL TIME — AMBER WASPS WIN THE THUNDERSTRIKE CUP!' : finalWinner === 'herons' ? 'FULL TIME — TEAL HERONS TAKE IT. REMATCH?' : 'FULL TIME — LEVEL. GOLDEN GOAL COULD NOT SEPARATE THEM.', 5);
+  say(m, finalWinner === 'wasps' ? (m.mode === 'tournament' ? 'FULL TIME — AMBER WASPS WIN THE THUNDERSTRIKE CUP!' : 'FULL TIME — AMBER WASPS WIN THE MATCH!') : finalWinner === 'herons' ? `FULL TIME — ${opponentName(m)} TAKE IT. REMATCH?` : 'FULL TIME — LEVEL. GOLDEN GOAL COULD NOT SEPARATE THEM.', 5);
 }
 
 function startPenalties(m) {
@@ -281,7 +286,7 @@ export function stepMatch(m, input, dt) {
     if (m.goldenGoal) { startPenalties(m); return; }
     if (m.half === 1) {
       m.half = 2; m.clock = MATCH.halfSeconds;
-      m.banner = { kind: 'half', text: 'HALF TIME', sub: `${TEAMS.wasps.name} ${m.score.wasps}–${m.score.herons} ${TEAMS.herons.name}`, until: m.time + 2 };
+      m.banner = { kind: 'half', text: 'HALF TIME', sub: `${TEAMS.wasps.name} ${m.score.wasps}–${m.score.herons} ${opponentName(m)}`, until: m.time + 2 };
       emit(m, 'whistle', { times: 2 });
       kickoffReset(m, 'herons');
       return;

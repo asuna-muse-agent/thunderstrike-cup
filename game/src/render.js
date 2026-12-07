@@ -2,7 +2,7 @@
 // The draw: fixed-timestep state + render interpolation lerp(prev, cur,
 // alpha), camera punch-in on thunder goals, shake, hit-stop flash, ball
 // trail + shadow + height, GOAL graphic + replay strip, crowd + confetti.
-import { BALL, PITCH, TEAMS } from './config.js';
+import { TEAMS } from './config.js';
 import { drawPitch } from './pitch.js';
 import { drawCrowd, drawParticles } from './crowd.js';
 import { drawTicker } from './commentary.js';
@@ -60,31 +60,40 @@ function drawBall(ctx, m, alpha) {
   const b = m.ball;
   const ix = lerp(b.px, b.x, alpha);
   const iy = lerp(b.py, b.y, alpha);
-  // Trail: the ball reads at speed.
-  const trail = m.replayTrail.slice(-14);
+  // Trail: the ball reads at speed. Only points the ball actually moved
+  // through (a dribbled ball stacks identical points — those are dropped),
+  // so a pass in flight leaves a visible arc, not a single dot.
+  const moved = [];
+  for (const t of m.replayTrail.slice(-40)) {
+    const last = moved[moved.length - 1];
+    if (!last || Math.hypot(t.x - last.x, t.y - last.y) > 4) moved.push(t);
+  }
+  const trail = moved.slice(-14);
   trail.forEach((t, i) => {
-    ctx.globalAlpha = (i / trail.length) * 0.35;
+    ctx.globalAlpha = 0.12 + (i / trail.length) * 0.45;
     ctx.fillStyle = '#ffffff';
-    ctx.beginPath(); ctx.arc(t.x, t.y, 3 + i * 0.15, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(t.x, t.y, 3 + i * 0.25, 0, Math.PI * 2); ctx.fill();
   });
   ctx.globalAlpha = 1;
-  // Shadow shrinks as the ball rises (z).
+  // Shadow shrinks as the ball rises (z) — big and dark so it reads.
   const shadowScale = 1 - Math.min(0.55, (b.z / 120) * 0.55);
-  ctx.fillStyle = 'rgba(0,0,0,0.35)';
-  ctx.beginPath(); ctx.ellipse(ix, iy + 6, 8 * shadowScale, 3.5 * shadowScale, 0, 0, Math.PI * 2); ctx.fill();
-  // Ball: white with a dark pentagon dot, drawn z px above its shadow.
+  ctx.fillStyle = 'rgba(0,0,0,0.45)';
+  ctx.beginPath(); ctx.ellipse(ix, iy + 7, 12 * shadowScale, 5 * shadowScale, 0, 0, Math.PI * 2); ctx.fill();
+  // Ball: drawn 1.6x its physics radius with a hard dark outline, so it
+  // reads at contact-sheet size. Physics still uses BALL.radius (7 px).
+  const R = 11;
   const by = iy - b.z;
   const glow = b.lastShot && b.lastShot.thunder && b.owner === null;
   if (glow) {
-    ctx.fillStyle = 'rgba(255,180,40,0.5)';
-    ctx.beginPath(); ctx.arc(ix, by, 15, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,180,40,0.55)';
+    ctx.beginPath(); ctx.arc(ix, by, 19, 0, Math.PI * 2); ctx.fill();
   }
   ctx.fillStyle = '#ffffff';
-  ctx.beginPath(); ctx.arc(ix, by, BALL.radius, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = '#1a1a1a'; ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.arc(ix, by, BALL.radius, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath(); ctx.arc(ix, by, R, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#1a1a1a'; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.arc(ix, by, R, 0, Math.PI * 2); ctx.stroke();
   ctx.fillStyle = '#1a1a1a';
-  ctx.beginPath(); ctx.arc(ix - 2, by - 1, 2.2, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(ix - 3, by - 2, 3, 0, Math.PI * 2); ctx.fill();
 }
 
 function drawAim(ctx, m, ui) {
@@ -145,9 +154,13 @@ export function drawGame(ctx, m, alpha, time, parts, ui) {
   drawAim(ctx, m, ui);
   ctx.restore();
 
-  // HUD + screens — screen space, never zoomed or shaken.
-  drawScoreboard(ctx, m);
-  drawGauge(ctx, m);
+  // HUD + screens — screen space, never zoomed or shaken. The full-time
+  // screen carries its own score, so the scoreboard + gauges stay off it
+  // (they used to show through the overlay as "00:00 · HALF 1/2").
+  if (m.screen !== 'fulltime') {
+    drawScoreboard(ctx, m);
+    drawGauge(ctx, m);
+  }
   if (m.screen === 'goal' || (m.banner && m.time < m.banner.until)) drawBanner(ctx, m);
   if (m.screen === 'fulltime') drawFullTime(ctx, m);
   if (m.screen === 'paused') drawPaused(ctx);
