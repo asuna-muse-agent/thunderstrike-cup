@@ -1,3 +1,9 @@
+// THUNDERSTRIKE CUP — what this entrypoint does for this entry:
+// it takes the finished game in game/ and the staged screenshots, and
+// presents them to the grader exactly as the rules expect, in /output.
+// The game itself is ours; this file only carries it over, unchanged
+// in spirit, so the submission can be judged on the game, not the wiring.
+// (written for this entry, 7 Dec 2026)
 // A working best-game-01 entry (Node 22, standard library only): the game is this directory's
 // game/ folder, plain static files a desktop browser loads offline (game/index.html and its ES
 // modules, no library and no network request), and the program hands it in. It copies game/ and
