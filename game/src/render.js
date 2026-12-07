@@ -2,10 +2,14 @@
 // The draw: fixed-timestep state + render interpolation lerp(prev, cur,
 // alpha), camera punch-in on thunder goals, shake, hit-stop flash, ball
 // trail + shadow + height, GOAL graphic + replay strip, crowd + confetti.
-import { TEAMS } from './config.js';
+import { GAUGE, TEAMS } from './config.js';
 import { drawPitch } from './pitch.js';
 import { drawCrowd, drawParticles } from './crowd.js';
 import { drawTicker } from './commentary.js';
+import {
+  bankMultFor, drawEffectBall, drawShooterAura, drawSpecialCard,
+  drawThunderTrail, specialOf, thunderGoal, thunderInFlight,
+} from './showcase.js';
 import {
   drawBanner, drawFullTime, drawGauge, drawPaused, drawPenaltyHud,
   drawScoreboard, drawSetPieceHud, drawStaminaBar, drawTeamSheet, drawTitle,
@@ -17,12 +21,33 @@ export const SCREEN_PLAY = 'play';
 export const SCREEN_OVER = 'fulltime';
 
 function lerp(a, b, t) { return a + (b - a) * t; }
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 
 function drawPlayer(ctx, p, ix, iy, m, ui) {
   const team = TEAMS[p.team];
   // Shadow.
   ctx.fillStyle = 'rgba(0,0,0,0.30)';
   ctx.beginPath(); ctx.ellipse(ix, iy + 10, 13, 5, 0, 0, Math.PI * 2); ctx.fill();
+  // Keeper dive pose (V2 showcase): body stretched along the dive with
+  // motion streaks behind it, so the dive reads instead of a static dot.
+  if (p.keeper && p.diving) {
+    const dir = Math.sign(p.diveTargetY - iy) || 1;
+    ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = 3;
+    for (let k = 1; k <= 3; k += 1) {
+      const yy = iy - dir * (14 + k * 11);
+      ctx.beginPath(); ctx.moveTo(ix - 13, yy); ctx.lineTo(ix + 13, yy); ctx.stroke();
+    }
+    ctx.fillStyle = team.kit;
+    ctx.beginPath(); ctx.ellipse(ix, iy, 12, 20, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = team.trim; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.ellipse(ix, iy, 12, 20, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = team.trim === '#ffffff' ? '#0b3d91' : '#ffffff';
+    ctx.font = 'bold 12px Arial, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(String(p.num), ix, iy + 0.5);
+    drawStaminaBar(ctx, { x: ix, y: iy + 8, stamina: p.stamina });
+    return;
+  }
   // Kit: circle + trim ring + number. Captain wears the "S" marker.
   ctx.fillStyle = team.kit;
   ctx.beginPath(); ctx.arc(ix, iy, 13, 0, Math.PI * 2); ctx.fill();
@@ -54,12 +79,32 @@ function drawPlayer(ctx, p, ix, iy, m, ui) {
   }
   // Stamina bar.
   drawStaminaBar(ctx, { x: ix, y: iy, stamina: p.stamina });
+  // Special-ready aura (V2 showcase): the ball carrier — or the
+  // controlled player — shows a pulsing ring + tag while their team's
+  // gauge can pay for a special. Not while a thunder ball is flying:
+  // then the shooter gets the aura in drawGame instead, one aura a frame.
+  if (m.screen === 'play' && !thunderInFlight(m)) {
+    const isCarrier = m.ball.owner === p.id;
+    const isActive = p.id === m.activeId;
+    if ((isCarrier || isActive) && m.gauge[p.team] >= GAUGE.specialCost) {
+      const cap = p.captain && m.gauge[p.team] >= GAUGE.captainCost;
+      drawShooterAura(ctx, ix, iy, m.time, cap ? '⚡ CAPTAIN READY' : '⚡ SPECIAL READY');
+    }
+  }
 }
 
-function drawBall(ctx, m, alpha) {
+function drawBall(ctx, m, alpha, time) {
   const b = m.ball;
   const ix = lerp(b.px, b.x, alpha);
   const iy = lerp(b.py, b.y, alpha);
+  // Thunder in flight (V2 showcase): a thick coloured trail + a big
+  // glowing effect ball instead of the small white dot.
+  const sp = specialOf(m);
+  if (sp && b.owner === null && m.screen === 'play') {
+    drawThunderTrail(ctx, m, sp);
+    drawEffectBall(ctx, ix, iy, b, sp, time);
+    return;
+  }
   // Trail: the ball reads at speed. Only points the ball actually moved
   // through (a dribbled ball stacks identical points — those are dropped),
   // so a pass in flight leaves a visible arc, not a single dot.
@@ -117,12 +162,21 @@ function drawAim(ctx, m, ui) {
 
 export function drawGame(ctx, m, alpha, time, parts, ui) {
   ctx.save();
-  // Camera: 1.06x punch-in on thunder goals + shake 0.1-0.3 s.
-  let scale = 1; let tx = 0; let ty = 0;
-  if (m.banner && m.banner.kind === 'goal' && m.banner.sub.includes('THUNDER')) {
+  // Camera (V2 showcase): a thunder ball in flight zooms 1.22x toward
+  // the ball — centre clamped so the view never leaves the painted
+  // stadium; a thunder goal punches in 1.10x on the goal mouth; other
+  // thunder goals keep the old 1.06x. Plus shake 0.1-0.3 s.
+  let scale = 1; let cx = 640; let cy = 360;
+  if (thunderInFlight(m)) {
+    scale = 1.22;
+    cx = clamp(lerp(m.ball.px, m.ball.x, alpha), 525, 755);
+    cy = clamp(lerp(m.ball.py, m.ball.y, alpha), 295, 425);
+  } else if (thunderGoal(m)) {
+    scale = 1.10; cx = 665; cy = 360;
+  } else if (m.banner && m.banner.kind === 'goal' && m.banner.sub.includes('THUNDER')) {
     scale = 1.06;
-    tx = 640 - 640 * scale; ty = 360 - 360 * scale;
   }
+  let tx = 640 - cx * scale; let ty = 360 - cy * scale;
   if (time < m.shakeUntil) {
     tx += (Math.random() - 0.5) * 10; ty += (Math.random() - 0.5) * 10;
   }
@@ -149,7 +203,22 @@ export function drawGame(ctx, m, alpha, time, parts, ui) {
   for (const p of m.players) {
     drawPlayer(ctx, p, lerp(p.px, p.x, alpha), lerp(p.py, p.y, alpha), m, ui);
   }
-  drawBall(ctx, m, alpha);
+  drawBall(ctx, m, alpha, time);
+  // Thunder shooter aura (V2 showcase): while the special flies, the
+  // shooter — nearest player to the shot's origin — wears the ring +
+  // the jurus name, so the frame ties shooter, ball and card together.
+  if (thunderInFlight(m)) {
+    const sp2 = specialOf(m);
+    const ls = m.ball.lastShot;
+    let shooter = null; let best = 60;
+    for (const p of m.players) {
+      const d = Math.hypot(p.x - ls.x, p.y - ls.y);
+      if (d < best) { best = d; shooter = p; }
+    }
+    if (shooter) {
+      drawShooterAura(ctx, lerp(shooter.px, shooter.x, alpha), lerp(shooter.py, shooter.y, alpha), time, `⚡ ${sp2.name}`);
+    }
+  }
   drawParticles(ctx, parts);
   drawAim(ctx, m, ui);
   ctx.restore();
@@ -160,6 +229,16 @@ export function drawGame(ctx, m, alpha, time, parts, ui) {
   if (m.screen !== 'fulltime') {
     drawScoreboard(ctx, m);
     drawGauge(ctx, m);
+  }
+  // Jurus name card (V2 showcase): during the flight and on the goal
+  // screen, the special's name is huge under the scoreboard — below the
+  // surge pill when one is live, so they never overlap.
+  const spCard = specialOf(m);
+  if (spCard && (thunderInFlight(m) || thunderGoal(m))) {
+    const sub = thunderInFlight(m)
+      ? `${spCard.style.tag} · ${spCard.distM.toFixed(0)} METRES OUT · THE KEEPER CANNOT CATCH THIS`
+      : `${spCard.style.tag} · FROM ${spCard.distM.toFixed(0)} METRES · +×${bankMultFor(spCard.distM)} BANKED`;
+    drawSpecialCard(ctx, spCard, (m.surge && m.time < m.surge.until) ? 152 : 100, sub);
   }
   if (m.screen === 'goal' || (m.banner && m.time < m.banner.until)) drawBanner(ctx, m);
   if (m.screen === 'fulltime') drawFullTime(ctx, m);

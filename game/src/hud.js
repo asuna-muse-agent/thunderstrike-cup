@@ -182,7 +182,7 @@ export function drawTeamSheet(ctx, m) {
     ctx.textAlign = 'left'; ctx.fillStyle = '#ffd34d'; ctx.font = 'bold 15px Arial, sans-serif';
     ctx.fillText('SPECIALS (40 gauge — captain 70):', x + 20, 400);
     ctx.fillStyle = '#fff'; ctx.font = '14px Arial, sans-serif';
-    team.specials.forEach((s, i) => ctx.fillText(`• ${s.name} — ${s.desc}`, x + 20, 422 + i * 18));
+    team.specials.forEach((s, i) => ctx.fillText(`⚡ ${s.name} — ${s.desc}`, x + 20, 422 + i * 18));
     ctx.fillStyle = '#ffd34d';
     ctx.fillText(`★ ${team.captainSpecial.name} — ${team.captainSpecial.desc}`, x + 20, 422 + team.specials.length * 18);
   };

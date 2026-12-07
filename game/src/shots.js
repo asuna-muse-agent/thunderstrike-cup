@@ -26,7 +26,7 @@ function demoInput() {
 
 /**
  * Set the match to the named scene and return the screen to draw.
- * thunder: the GOAL frame of a 32 m THUNDERBOLT (cover).
+ * thunder: a 36 m THUNDERBOLT frozen MID-FLIGHT (cover).
  * start: title + team sheet + WIN/LOSE + formations.
  * play: mid-match, full HUD, Surge active.
  * end: full-time with final score + restart.
@@ -75,40 +75,57 @@ export function stageShot(name, seed) {
     return { match: m, screen: 'fulltime' };
   }
   if (name === 'thunder') {
-    // Try a few seeds until a real thunder goal lands; fall back to the
-    // staged GOAL frame (same banner, ball in the net) if none does.
+    // V2 showcase: freeze the frame MID-FLIGHT — a real 36 m THUNDERBOLT
+    // from the captain, ball ~2/3 to the goal, keeper beaten and diving.
+    // The name card + effect ball + zoom carry the frame; the old staging
+    // only showed GOAL! text after the ball was already in the net.
+    // Fall back to a hand-built mid-flight frame if no seed freezes.
     for (let s = 0; s < 6; s += 1) {
       const m = createMatch((seed || 7) + s * 13, { mode: 'quick' });
       m.screen = 'play';
       forceThunderGoalSetup(m);
       const input = demoInput();
-      let scored = false;
+      let frozen = false;
       for (let i = 0; i < 120; i += 1) {
         stepMatch(m, input, STEP);
-        if (m.screen === 'goal') { scored = true; break; }
+        if (m.screen === 'goal') break; // scored already — too late
+        if (m.ball.x >= PITCH.x1 - 150) { frozen = true; break; }
       }
-      if (scored) {
-        // Let the banner fully rise, then park the ball visibly INSIDE the
-        // net with the shot's trail arcing into it (red-team attack 2: the
-        // ball used to settle as a 4 px speck short of the line).
-        for (let i = 0; i < 12; i += 1) stepMatch(m, input, STEP);
-        m.ball.x = PITCH.x1 + 14; m.ball.y = PITCH.cy - 12;
-        m.ball.px = m.ball.x; m.ball.py = m.ball.y;
-        m.ball.vx = 0; m.ball.vy = 0; m.ball.z = 0; m.ball.curve = 0;
-        m.replayTrail = passTrail(PITCH.x1 - 385 + 16, PITCH.cy - 30, PITCH.x1 + 14, PITCH.cy - 12, 14);
-        return { match: m, screen: 'goal' };
+      if (!frozen) continue;
+      m.score = { wasps: 2, herons: 1 };
+      m.bank = { wasps: 4, herons: 2 };
+      m.clock = 96; m.half = 2;
+      m.crowd = 1;
+      m.commentary = 'THUNDERBOLT! RAKA BENDS IT FROM 36 METRES — THE KEEPER IS BEATEN FOR PACE!';
+      m.commentaryUntil = m.time + 3;
+      // The keeper is beaten: show the dive, off the ball's line.
+      const keeper = m.players.find((p) => p.team === 'herons' && p.keeper);
+      if (keeper) {
+        keeper.diving = true;
+        keeper.diveTargetY = m.ball.y + (m.ball.y < PITCH.cy ? -70 : 70);
+        keeper.y = PITCH.cy + (keeper.diveTargetY - PITCH.cy) * 0.55;
+        keeper.py = keeper.y;
       }
+      return { match: m, screen: 'play' };
     }
     const m = createMatch(seed || 7, { mode: 'quick' });
-    m.screen = 'goal';
+    m.screen = 'play';
     forceThunderGoalSetup(m);
-    m.ball.x = PITCH.x1 + 14; m.ball.y = PITCH.cy - 12; m.ball.vx = 0; m.ball.vy = 0;
-    m.ball.px = m.ball.x; m.ball.py = m.ball.y;
-    m.replayTrail = passTrail(PITCH.x1 - 385 + 16, PITCH.cy - 30, PITCH.x1 + 14, PITCH.cy - 12, 14);
-    m.score = { wasps: 3, herons: 1 }; m.bank = { wasps: 7, herons: 2 };
-    m.banner = { kind: 'goal', text: 'GOAL!', sub: 'THUNDERBOLT — AMBER WASPS 3–1 TEAL HERONS  +×3 BANKED', until: m.time + 2.6, fromM: '36' };
-    m.crowd = 1; m.goalTimer = 2.2;
-    return { match: m, screen: 'goal' };
+    m.ball.x = PITCH.x1 - 150; m.ball.y = PITCH.cy - 24;
+    m.ball.px = m.ball.x - 60; m.ball.py = m.ball.y + 8;
+    m.ball.vx = 1400; m.ball.vy = -40; m.ball.z = 0;
+    m.replayTrail = passTrail(PITCH.x1 - 385 + 16, PITCH.cy - 30, m.ball.x, m.ball.y, 14);
+    m.score = { wasps: 2, herons: 1 }; m.bank = { wasps: 4, herons: 2 };
+    m.clock = 96; m.half = 2; m.crowd = 1;
+    m.commentary = 'THUNDERBOLT! RAKA BENDS IT FROM 36 METRES — THE KEEPER IS BEATEN FOR PACE!';
+    m.commentaryUntil = m.time + 3;
+    const keeper = m.players.find((p) => p.team === 'herons' && p.keeper);
+    if (keeper) {
+      keeper.diving = true;
+      keeper.diveTargetY = m.ball.y - 70;
+      keeper.y = PITCH.cy - 38; keeper.py = keeper.y;
+    }
+    return { match: m, screen: 'play' };
   }
   // play (default): a staged attacking shape, Surge live — a through ball
   // in flight to the winger, not 10 s of autopilot (the old autopilot
