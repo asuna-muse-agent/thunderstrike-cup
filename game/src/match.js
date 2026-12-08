@@ -158,6 +158,7 @@ function endMatch(m, winner, reason) {
   const w = m.score.wasps; const h = m.score.herons;
   let finalWinner = winner;
   if (!finalWinner) finalWinner = w > h ? 'wasps' : h > w ? 'herons' : null;
+  m.cinematic = null; // V4 critic fix: never carry letterbox/replay over the full-time screen
   m.result = { winner: finalWinner, scoreW: w, scoreH: h, reason };
   m.screen = 'fulltime';
   emit(m, finalWinner === 'wasps' ? 'win' : finalWinner === 'herons' ? 'lose' : 'draw');
