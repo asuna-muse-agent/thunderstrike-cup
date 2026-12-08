@@ -107,6 +107,10 @@ export function doPass(ball, from, players, kind, rng) {
   const tx = best.x + best.vx * 0.35; const ty = best.y + best.vy * 0.35;
   kickBall(ball, tx, ty, speed, { height: kind === 'through' ? 26 : 0 });
   ball.owner = null; ball.lastTouch = from.team;
+  // A pass is not a shot: clear the last-shot flag, or a parried thunder
+  // ball would keep rendering (and being read) as a thunder ball in flight,
+  // and the sweeper-keeper could never tell a through ball from a shot.
+  ball.lastShot = null;
   return true;
 }
 
@@ -140,6 +144,7 @@ export function attemptTackle(tackler, carrier, ball, rng, sting) {
     const dx = carrier.x - tackler.x; const dy = carrier.y - tackler.y;
     const dd = Math.hypot(dx, dy) || 1;
     kickBall(ball, carrier.x + (dx / dd) * 40, carrier.y + (dy / dd) * 40, 180);
+    ball.lastShot = null; // a loose ball after a tackle is not a shot
     carrier.downUntil = (carrier.downUntil || 0) + (sting ? 1.2 : 0.4);
     tackler.stamina = Math.max(0, tackler.stamina - PLAYER.tackleDrain);
     return 'won';

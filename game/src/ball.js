@@ -30,7 +30,7 @@ export function kickBall(b, tx, ty, speed, opts = {}) {
 
 export function stepBall(b, dt) {
   b.px = b.x; b.py = b.y;
-  if (b.owner !== null) return; // dribbled: the carrier moves it
+  if (b.owner !== null) return null; // dribbled: the carrier moves it
   // Magnus: lateral accel perpendicular to travel, fades as the ball slows.
   const sp = ballSpeed(b);
   if (sp > 1 && b.curve !== 0) {
@@ -52,6 +52,9 @@ export function stepBall(b, dt) {
     }
   }
   // Posts + crossbar: the mouth is PITCH.goalHalf wide at each end.
+  // V4: returns 'post' when the ball rattles the woodwork, so the match
+  // can shake the post, flash CLANG and groan the crowd.
+  let hitPost = false;
   const r = BALL.radius;
   for (const gx of [PITCH.x0, PITCH.x1]) {
     const inMouthY = b.y > PITCH.cy - PITCH.goalHalf && b.y < PITCH.cy + PITCH.goalHalf;
@@ -66,6 +69,7 @@ export function stepBall(b, dt) {
           if (dot < 0) {
             b.vx -= (1 + BALL.postRestitution) * dot * nx;
             b.vy -= (1 + BALL.postRestitution) * dot * ny;
+            hitPost = true;
           }
           b.x = gx + nx * (r + 4); b.y = py + ny * (r + 4);
         }
@@ -76,6 +80,7 @@ export function stepBall(b, dt) {
   // resolved by the match, which re-spots the ball; here we just clamp).
   if (b.y < PITCH.y0 + r) { b.y = PITCH.y0 + r; b.vy = Math.abs(b.vy) * BALL.postRestitution; }
   if (b.y > PITCH.y1 - r) { b.y = PITCH.y1 - r; b.vy = -Math.abs(b.vy) * BALL.postRestitution; }
+  return hitPost ? 'post' : null;
 }
 
 // Is the ball fully over a goal line inside the mouth? Returns 'wasps' when

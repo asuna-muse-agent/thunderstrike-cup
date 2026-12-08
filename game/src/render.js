@@ -2,19 +2,19 @@
 // The draw: fixed-timestep state + render interpolation lerp(prev, cur,
 // alpha), camera punch-in on thunder goals, shake, hit-stop flash, ball
 // trail + shadow + height, GOAL graphic + replay strip, crowd + confetti.
-import { GAUGE, PITCH, TEAMS } from './config.js';
+import { GAUGE, JUICE, PITCH, TEAMS } from './config.js';
 import { drawPitch } from './pitch.js';
 import { drawCrowd, drawParticles } from './crowd.js';
 import { drawTicker } from './commentary.js';
 import {
-  bankMultFor, drawBolt, drawEffectBall, drawShooterAura, drawSpecialCard,
+  bankMultFor, drawBolt, drawEffectBall, drawIntroCard, drawShooterAura, drawSpecialCard,
   drawThunderTrail, specialOf, thunderGoal, thunderInFlight,
 } from './showcase.js';
 import {
   drawBanner, drawFullTime, drawGauge, drawPaused, drawPenaltyHud,
   drawScoreboard, drawSetPieceHud, drawStaminaBar, drawTeamSheet, drawTitle,
 } from './hud.js';
-import { carrierOf } from './players.js';
+import { carrierOf, playerById, teamPlayers } from './players.js';
 
 export const SCREEN_TITLE = 'title';
 export const SCREEN_PLAY = 'play';
@@ -139,6 +139,14 @@ function drawBall(ctx, m, alpha, time) {
   ctx.beginPath(); ctx.arc(ix, by, R, 0, Math.PI * 2); ctx.stroke();
   ctx.fillStyle = '#1a1a1a';
   ctx.beginPath(); ctx.arc(ix - 3, by - 2, 3, 0, Math.PI * 2); ctx.fill();
+  // V4: spin/curl reads in flight — rotating ticks round a spinning ball.
+  if ((b.spin !== 0 || Math.abs(b.curve) > 50) && b.owner === null) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 2;
+    for (let k = 0; k < 2; k += 1) {
+      const a0 = time * 9 + k * Math.PI;
+      ctx.beginPath(); ctx.arc(ix, by, 15, a0, a0 + 1.1); ctx.stroke();
+    }
+  }
 }
 
 function drawAim(ctx, m, ui) {
@@ -153,6 +161,20 @@ function drawAim(ctx, m, ui) {
   ctx.fillStyle = '#ffd34d';
   ctx.beginPath(); ctx.arc(ui.mouseX, ui.mouseY, 5, 0, Math.PI * 2); ctx.fill();
   if (ui.shootHeld) {
+    // V4: the power arc — a curved preview from the shooter toward the
+    // aim, growing and bending with the held power.
+    const p = ui.shootPower;
+    const dx = ui.mouseX - fx; const dy = ui.mouseY - fy;
+    const d = Math.hypot(dx, dy) || 1;
+    const len = d * (0.35 + p * 0.65);
+    const ex = fx + (dx / d) * len; const ey = fy + (dy / d) * len;
+    const bend = 26 * p;
+    const mx = (fx + ex) / 2 - (dy / d) * bend;
+    const my = (fy + ey) / 2 + (dx / d) * bend;
+    ctx.strokeStyle = p > 0.75 ? '#ff3860' : '#ffc233';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath(); ctx.moveTo(fx, fy);
+    ctx.quadraticCurveTo(mx, my, ex, ey); ctx.stroke();
     ctx.fillStyle = 'rgba(0,0,0,0.6)';
     ctx.fillRect(fx - 30, fy - 34, 60, 8);
     ctx.fillStyle = ui.shootPower > 0.75 ? '#ff3860' : '#ffc233';
@@ -166,8 +188,20 @@ export function drawGame(ctx, m, alpha, time, parts, ui) {
   // the ball — centre clamped so the view never leaves the painted
   // stadium; a thunder goal punches in 1.10x on the goal mouth; other
   // thunder goals keep the old 1.06x. Plus shake 0.1-0.3 s.
+  // V4: the cinematic beat drives the camera — 1.35x on the shooter for
+  // the intro card, 1.5x on the goal mouth for the second-angle replay.
   let scale = 1; let cx = 640; let cy = 360;
-  if (thunderInFlight(m)) {
+  const cine = m.cinematic;
+  if (cine && cine.phase === 'intro') {
+    scale = 1.35;
+    const shooter = playerById(m.players, cine.shooterId);
+    if (shooter) {
+      cx = clamp(lerp(shooter.px, shooter.x, alpha), 474, 806);
+      cy = clamp(lerp(shooter.py, shooter.y, alpha), 266, 454);
+    }
+  } else if (cine && cine.phase === 'replay') {
+    scale = 1.5; cx = 1000; cy = 360;
+  } else if (thunderInFlight(m)) {
     scale = 1.22;
     cx = clamp(lerp(m.ball.px, m.ball.x, alpha), 525, 755);
     cy = clamp(lerp(m.ball.py, m.ball.y, alpha), 295, 425);
@@ -226,6 +260,67 @@ export function drawGame(ctx, m, alpha, time, parts, ui) {
     drawBolt(ctx, PITCH.x1 - 26, PITCH.cy - PITCH.goalHalf - 52, 44, '#fff7cc');
     drawBolt(ctx, PITCH.x1 - 26, PITCH.cy + PITCH.goalHalf + 8, 44, '#ffd34d');
   }
+  // V4: net ripple — the net bulges where the ball went in, decaying.
+  if (m.netRipple && time < m.netRipple.until) {
+    const gx = m.netRipple.team === 'wasps' ? PITCH.x1 : PITCH.x0;
+    const dir = m.netRipple.team === 'wasps' ? 1 : -1;
+    const amp = 3 + 10 * ((m.netRipple.until - time) / JUICE.netRippleSec);
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 2;
+    for (let i = 0; i < 5; i += 1) {
+      const yy = PITCH.cy - PITCH.goalHalf + ((i + 0.5) * PITCH.goalHalf * 2) / 5;
+      ctx.beginPath();
+      ctx.moveTo(gx, yy);
+      ctx.quadraticCurveTo(gx + dir * amp, yy, gx + dir * PITCH.goalDepth, yy);
+      ctx.stroke();
+    }
+  }
+  // V4: post rattle — CLANG flashes at the post that was hit.
+  if (m.postRattle && time < m.postRattle.until) {
+    const jx = Math.sin(time * 55) * 2;
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 20px Arial, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('CLANG!', m.postRattle.x + jx, m.postRattle.y - 24);
+    ctx.strokeStyle = 'rgba(255,255,255,0.8)'; ctx.lineWidth = 2;
+    for (const [sx, sy] of [[-14, -8], [12, -12], [-10, 10]]) {
+      ctx.beginPath(); ctx.moveTo(m.postRattle.x, m.postRattle.y);
+      ctx.lineTo(m.postRattle.x + sx, m.postRattle.y + sy); ctx.stroke();
+    }
+  }
+  // V4: goal replay — the ghost ball re-flies the goal trail from the
+  // second angle while the real ball sits in the net.
+  if (m.cinematic && m.cinematic.phase === 'replay' && m.goalReplay.length > 1) {
+    const t = Math.min(1, (time - m.replayAt) / JUICE.replaySec);
+    const idx = Math.min(m.goalReplay.length - 1, Math.floor(t * (m.goalReplay.length - 1)));
+    const trail = m.goalReplay.slice(0, idx + 1);
+    trail.forEach((pt, i) => {
+      ctx.globalAlpha = 0.1 + (i / trail.length) * 0.4;
+      ctx.fillStyle = '#ffd34d';
+      ctx.beginPath(); ctx.arc(pt.x, pt.y, 3 + i * 0.15, 0, Math.PI * 2); ctx.fill();
+    });
+    ctx.globalAlpha = 1;
+    const g = m.goalReplay[idx];
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(g.x, g.y - (g.z || 0), 11, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#1a1a1a'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(g.x, g.y - (g.z || 0), 11, 0, Math.PI * 2); ctx.stroke();
+  }
+  // V4: while the shooter holds a charge, the defending keeper is SET —
+  // he has read the shot, and the tag says so.
+  if (m.charging > 0.25 && m.chargeShooterId) {
+    const shooter = playerById(m.players, m.chargeShooterId);
+    const defTeam = shooter ? (shooter.team === 'wasps' ? 'herons' : 'wasps') : 'herons';
+    const dk = teamPlayers(m.players, defTeam).find((p) => p.keeper);
+    if (dk) {
+      const kx = lerp(dk.px, dk.x, alpha); const ky = lerp(dk.py, dk.y, alpha);
+      ctx.font = 'bold 13px Arial, sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+      ctx.strokeText('⚠ KEEPER SET', kx, ky - 40);
+      ctx.fillStyle = '#ffd34d';
+      ctx.fillText('⚠ KEEPER SET', kx, ky - 40);
+    }
+  }
   drawParticles(ctx, parts);
   drawAim(ctx, m, ui);
   ctx.restore();
@@ -240,6 +335,15 @@ export function drawGame(ctx, m, alpha, time, parts, ui) {
     ctx.fillRect(0, 0, 1280, 720);
   }
 
+  // V4 cinematic letterbox: black bars top + bottom while a special's
+  // beat runs (intro / flight / goal / replay). Drawn before the HUD so
+  // the scoreboard and gauges stay readable over the bars.
+  if (m.cinematic) {
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, 1280, 54);
+    ctx.fillRect(0, 666, 1280, 54);
+  }
+
   // HUD + screens — screen space, never zoomed or shaken. The full-time
   // screen carries its own score, so the scoreboard + gauges stay off it
   // (they used to show through the overlay as "00:00 · HALF 1/2").
@@ -250,14 +354,31 @@ export function drawGame(ctx, m, alpha, time, parts, ui) {
   // Jurus name card (V2 showcase): during the flight and on the goal
   // screen, the special's name is huge under the scoreboard — below the
   // surge pill when one is live, so they never overlap.
+  // V4: the intro phase shows the SHOOTER intro card instead; the replay
+  // phase shows neither card (the replay label takes the screen).
   const spCard = specialOf(m);
-  if (spCard && (thunderInFlight(m) || thunderGoal(m))) {
+  const inReplay = !!(m.cinematic && m.cinematic.phase === 'replay');
+  if (spCard && m.cinematic && m.cinematic.phase === 'intro') {
+    const shooter = playerById(m.players, m.cinematic.shooterId);
+    drawIntroCard(ctx, shooter ? shooter.name.toUpperCase() : 'CAPTAIN', spCard, spCard.distM, 280);
+  } else if (spCard && (thunderInFlight(m) || thunderGoal(m)) && !inReplay) {
     const sub = thunderInFlight(m)
       ? `${spCard.style.tag} · ${spCard.distM.toFixed(0)} METRES OUT · THE KEEPER CANNOT CATCH THIS`
       : `${spCard.style.tag} · FROM ${spCard.distM.toFixed(0)} METRES · +×${bankMultFor(spCard.distM)} BANKED`;
     drawSpecialCard(ctx, spCard, (m.surge && m.time < m.surge.until) ? 152 : 100, sub);
   }
-  if (m.screen === 'goal' || (m.banner && m.time < m.banner.until)) drawBanner(ctx, m);
+  // V4: the GOAL graphic runs until the replay starts; then the replay
+  // label replaces it for the 3 s second-angle replay.
+  const replaying = m.screen === 'goal' && m.time >= m.replayAt;
+  if (!replaying && (m.screen === 'goal' || (m.banner && m.time < m.banner.until))) drawBanner(ctx, m);
+  if (replaying) {
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.fillRect(0, 96, 1280, 44);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffd34d';
+    ctx.font = 'bold 24px Arial, sans-serif';
+    ctx.fillText('↻ REPLAY — SECOND ANGLE · WATCH THE THUNDER AGAIN', 640, 119);
+  }
   if (m.screen === 'fulltime') drawFullTime(ctx, m);
   if (m.screen === 'paused') drawPaused(ctx);
   if (m.screen === 'penalties') drawPenaltyHud(ctx, m);

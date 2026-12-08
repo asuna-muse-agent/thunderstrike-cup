@@ -40,11 +40,16 @@ export const BALL = {
 };
 
 // Keeper — SSS rule: normal shots mostly caught, thunder beats him (RESEARCH §0/§5).
+// V4: anticipation (commits early to a side, can be wrong-footed by
+// aftertouch), parry spill into play, sweeper-keeper rush on through balls.
 export const KEEPER = {
   diveSpeed: 380, reactionMs: 120, captainReactionMs: 60,
   catchRadius: 26, screenLagMs: 80,
   normalCatchFrom30m: 0.85,        // design target: normal shot scores <=15% from 30 m
   thunderBeatRate: 0.7,            // design target: thunder beats keeper >=70%
+  rushSpeed: 300,                 // sweeper-keeper rush off the line (px/s)
+  rushTriggerDist: 260,           // through ball inside this distance to goal triggers the rush
+  rushClaimRadius: 28,            // keeper smothers a loose ball this close while rushing
 };
 
 // Thunder gauge + long-shot bank + surge (the named mechanic).
@@ -67,6 +72,11 @@ export const MATCH = {
 export const JUICE = {
   hitStopMs: 75, shakeSec: 0.2, shakePx: 6,
   slowMoSec: 0.2, slowMoScale: 0.25, thunderZoom: 1.06,
+  cineIntroSec: 0.9,   // V4: shooter intro card + zoom on the shooter after a special fires
+  cineSlowSec: 1.2,    // V4: slow-mo ball flight after a special (timescale 0.25)
+  replaySec: 3.0,      // V4: automatic goal replay from a second angle
+  netRippleSec: 2.0,   // V4: net bulge/ripple after a goal
+  postRattleSec: 0.6,  // V4: post rattle + CLANG after woodwork
 };
 
 // Teams — original clubs, original names, original stadium. Never a real club.

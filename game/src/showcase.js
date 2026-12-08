@@ -61,6 +61,47 @@ export function drawBolt(ctx, x, y, s, color) {
   ctx.fill();
 }
 
+// The cinematic intro card: the SHOOTER's name, huge, over the special's
+// name — the beat that opens a special (letterbox + zoom + slow-mo run
+// with it). Screen space, centred at y.
+export function drawIntroCard(ctx, shooterName, sp, distM, y) {
+  const cx = 640;
+  ctx.save();
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = 'bold 30px Arial, sans-serif';
+  const shooterW = ctx.measureText(shooterName).width;
+  ctx.font = 'italic bold 58px Arial, sans-serif';
+  const nameW = ctx.measureText(sp.name + '!').width;
+  ctx.font = 'bold 19px Arial, sans-serif';
+  const sub = `FROM ${distM.toFixed(0)} METRES · SLOW-MO · THE KEEPER IS BEATEN FOR PACE`;
+  const subW = ctx.measureText(sub).width;
+  const w = Math.max(620, shooterW + 120, nameW + 150, subW + 80);
+  const x0 = cx - w / 2;
+  ctx.fillStyle = 'rgba(8,8,4,0.85)';
+  roundRectPath(ctx, x0, y, w, 132, 12); ctx.fill();
+  ctx.strokeStyle = sp.style.main; ctx.lineWidth = 3;
+  roundRectPath(ctx, x0, y, w, 132, 12); ctx.stroke();
+  ctx.strokeStyle = `rgba(${sp.style.glow},0.35)`; ctx.lineWidth = 8;
+  roundRectPath(ctx, x0, y, w, 132, 12); ctx.stroke();
+  // Shooter name, gold.
+  ctx.font = 'bold 30px Arial, sans-serif';
+  ctx.fillStyle = '#ffd34d';
+  ctx.fillText(shooterName, cx + 18, y + 26);
+  // Bolt left of the special name.
+  drawBolt(ctx, x0 + 26, y + 52, 48, sp.style.bolt);
+  // Special name, huge italic.
+  ctx.font = 'italic bold 58px Arial, sans-serif';
+  ctx.lineWidth = 7; ctx.strokeStyle = 'rgba(0,0,0,0.9)';
+  ctx.strokeText(sp.name + '!', cx + 18, y + 76);
+  ctx.fillStyle = sp.style.main;
+  ctx.fillText(sp.name + '!', cx + 18, y + 76);
+  // Subline.
+  ctx.font = 'bold 19px Arial, sans-serif';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(sub, cx + 18, y + 112);
+  ctx.restore();
+}
+
 // The jurus name card: huge italic name + bolt + one-line sub.
 // Screen space (after the camera restore), centred at y.
 export function drawSpecialCard(ctx, sp, y, sub) {

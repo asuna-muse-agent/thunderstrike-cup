@@ -63,6 +63,8 @@ export function createAudio() {
     roar() { if (!ensure()) return; noise(1.6, 0.5, 1200); tone(220, 0.5, 'sawtooth', 0.08, 440); },
     groan() { if (!ensure()) return; noise(0.9, 0.3, 500); tone(160, 0.7, 'sawtooth', 0.06, 90); },
     ooh() { if (!ensure()) return; noise(0.5, 0.22, 900); tone(330, 0.4, 'sine', 0.08, 520); },
+    // V4: the post rattles — a metallic clang.
+    post() { if (!ensure()) return; tone(1244, 0.25, 'square', 0.12, 1180); tone(830, 0.3, 'square', 0.08, 790); noise(0.12, 0.2, 3200); },
     goalStinger() {
       if (!ensure()) return;
       [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => tone(f, 0.35, 'triangle', 0.22), i * 110));

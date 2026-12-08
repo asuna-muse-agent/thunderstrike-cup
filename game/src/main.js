@@ -50,6 +50,7 @@ function drainEvents(m) {
     else if (e.type === 'tackle') audio.tackle();
     else if (e.type === 'save') audio.groan();
     else if (e.type === 'parry') audio.ooh();
+    else if (e.type === 'post') audio.post();
     else if (e.type === 'whistle') audio.whistle(e.times || 1);
     else if (e.type === 'win') audio.winStinger();
     else if (e.type === 'lose') audio.loseStinger();

@@ -2,12 +2,18 @@
 // Falsifiable gates from RESEARCH-CROSSPLATFORM.md §6, run in Node:
 //  (a) thunder goal from 30 m beats keeper >=70%, normal shot <=15%
 //  (b) aftertouch bends the ball >=40 px sideways
-//  (c) 20 scripted parries: 0 rebounds inside the six-yard box
+//  (c) V4: 20 scripted parries — 0 rebounds inside the six-yard box
+//      (spill into play / to a teammate / for a corner, never a tap-in)
 //  (d) same scripted 10 s at 60 Hz and 144 Hz -> identical ball position
 //  (e) 180 deg turn at full sprint takes >=0.45 s and travels >=60 px
+//  (f) V4 wrong-foot rate: thunder aimed to the keeper's commit side,
+//      aftertouch bent the OTHER way, beats him >=50% of trials
+//  (g) V4 sweeper rush: a through ball into the box pulls the keeper
+//      >=40 px off his line (and he smothers it when he gets there)
+//  (h) V4 cinematic lifecycle + charge telegraph + post rattle (headless)
 // Run: node game/src/test-gates.mjs  (from the repo root)
 import { PITCH, STEP } from './config.js';
-import { createMatch, stepMatch } from './match.js';
+import { createMatch, forceThunderGoalSetup, stepMatch } from './match.js';
 import { doShoot, doThunderShot, stepPlayer } from './players.js';
 import { teamPlayers } from './players.js';
 import { ballGoal } from './ball.js';
@@ -82,9 +88,10 @@ console.log(`(a) normal  30m: ${normalGoals}/40 = ${(normalGoals / 40 * 100).toF
   console.log(`(b) aftertouch bend: ${bent.toFixed(0)} px (no-touch control: ${straight.toFixed(0)} px; need >=40)`);
 }
 
-// (c) 20 parries: none may rebound inside the six-yard box.
+// (c) 20 parries: none may rebound inside the six-yard box. V4 also
+// reports the split: corner / spill into play / to a teammate.
 {
-  let inside = 0;
+  let inside = 0; let corner = 0; let spill = 0;
   for (let i = 0; i < 20; i += 1) {
     const m = createMatch(500 + i);
     m.screen = 'play';
@@ -106,13 +113,17 @@ console.log(`(a) normal  30m: ${normalGoals}/40 = ${(normalGoals / 40 * 100).toF
         }
         const inSix = b.x > PITCH.x1 - 60 && Math.abs(b.y - PITCH.cy) < 110;
         if (inSix) inside += 1;
+        // Corner = behind the goal line / near a touchline corner;
+        // anything else that stays in play is a second-ball spill.
+        if (b.x >= PITCH.x1 - 90 && Math.abs(b.y - PITCH.cy) > 200) corner += 1;
+        else spill += 1;
       } else {
         b.x += b.vx * STEP; b.y += b.vy * STEP;
       }
     }
     if (!parried) console.log(`(c) trial ${i}: no parry (ball missed keeper)`);
   }
-  console.log(`(c) parries rebounding inside six-yard box: ${inside}/20 (need 0)`);
+  console.log(`(c) parries rebounding inside six-yard box: ${inside}/20 (need 0) — corner ${corner}, spill-into-play ${spill}`);
 }
 
 // (d) Determinism: same scripted 10 s, stepped at 60 Hz vs 144 Hz render
@@ -147,4 +158,142 @@ console.log(`(a) normal  30m: ${normalGoals}/40 = ${(normalGoals / 40 * 100).toF
     if (p.vx < -250) break;
   }
   console.log(`(e) sprint 180 turn: ${t.toFixed(2)} s, ${dist.toFixed(0)} px travelled (need >=0.45 s, >=60 px)`);
+}
+
+// (f) Wrong-foot rate: thunder aimed off-centre (the keeper commits to a
+// side at detection, dive line locked), then aftertouch bent the OTHER
+// way once he has committed. The bend must beat him >=50% of trials —
+// and beat the no-bend control, or the mind-game is not real.
+{
+  function wrongFootTrial(bendOpposite) {
+    let goals = 0; let wrongFooted = 0; let trials = 0;
+    for (let i = 0; i < 20; i += 1) {
+      const m = createMatch(3000 + i * 11);
+      m.screen = 'play';
+      const shooter = teamPlayers(m.players, 'wasps').find((p) => p.num === 10);
+      const keeper = teamPlayers(m.players, 'herons').find((p) => p.keeper);
+      shooter.x = PITCH.x1 - 321; shooter.y = PITCH.cy; shooter.faceX = 1; shooter.faceY = 0;
+      m.ball.x = shooter.x + 16; m.ball.y = shooter.y;
+      const aimSide = i % 2 === 0 ? 1 : -1;
+      doThunderShot(m.ball, shooter, PITCH.x1, PITCH.cy + aimSide * 40, m.rng, false);
+      const input = demoInput();
+      let commitSide = 0; let scored = false; let crossY = null;
+      for (let t = 0; t < 90; t += 1) {
+        if (keeper.commitSide !== 0 && commitSide === 0) commitSide = keeper.commitSide;
+        // Once committed, bend it the other way (or hold straight: control).
+        input.moveX = bendOpposite && commitSide !== 0 ? -commitSide : 0;
+        stepMatch(m, input, STEP);
+        if (m.ball.x >= PITCH.x1 && crossY === null) crossY = m.ball.y;
+        if (m.screen === 'goal' || ballGoal(m.ball)) { scored = true; break; }
+        if (m.ball.owner !== null) break;
+        if (Math.hypot(m.ball.vx, m.ball.vy) < 5) break;
+      }
+      trials += 1;
+      if (scored) goals += 1;
+      if (commitSide !== 0 && crossY !== null && Math.sign(crossY - PITCH.cy) === -commitSide) wrongFooted += 1;
+    }
+    return { goals, wrongFooted, trials };
+  }
+  const bent = wrongFootTrial(true);
+  const control = wrongFootTrial(false);
+  console.log(`(f) wrong-foot (bend opposite commit): ${bent.goals}/20 goals, ball crossed opposite the commit ${bent.wrongFooted}/20 (need goals >=10)`);
+  console.log(`(f) control (no bend): ${control.goals}/20 goals, crossed opposite ${control.wrongFooted}/20`);
+}
+
+// (h) V4 cinematic lifecycle + charge telegraph, headless:
+//  - a staged thunder goal runs intro -> flight -> goal -> 3 s replay
+//    -> kickoff, with the net ripple set at the goal;
+//  - holding the shot button charges, and the released shot carries the
+//    telegraph (seconds held) the keeper reads;
+//  - a ball rattling the post sets the post-rattle state.
+{
+  // --- cinematic lifecycle (uses the real staging helper) ---
+  {
+    const m = createMatch(77, { mode: 'quick' });
+    m.screen = 'play';
+    forceThunderGoalSetup(m);
+    const input = demoInput();
+    let sawIntro = m.cinematic && m.cinematic.phase === 'intro';
+    let sawFlight = false; let sawGoal = false; let sawReplay = false;
+    let netRippled = false; let kickedOff = false;
+    for (let t = 0; t < 600; t += 1) {
+      stepMatch(m, input, STEP);
+      if (m.cinematic && m.cinematic.phase === 'flight') sawFlight = true;
+      if (m.screen === 'goal') {
+        sawGoal = true;
+        if (m.netRipple) netRippled = true;
+        if (m.cinematic && m.cinematic.phase === 'replay') sawReplay = true;
+      }
+      if (sawGoal && m.screen === 'play') { kickedOff = true; break; }
+    }
+    console.log(`(h) cinematic: intro=${sawIntro} flight=${sawFlight} goal=${sawGoal} replay=${sawReplay} netRipple=${netRippled} kickoffAfterReplay=${kickedOff} (need all true)`);
+  }
+  // --- charge telegraph: hold J 0.5 s, release to shoot ---
+  {
+    const m = createMatch(78, { mode: 'quick' });
+    m.screen = 'play';
+    const shooter = teamPlayers(m.players, 'wasps').find((p) => p.num === 10);
+    m.ball.owner = shooter.id; m.ball.x = shooter.x + 16; m.ball.y = shooter.y;
+    m.activeId = shooter.id;
+    const input = demoInput();
+    input.shootHeld = true;
+    for (let t = 0; t < 30; t += 1) stepMatch(m, input, STEP); // hold 0.5 s
+    const charged = m.charging;
+    input.shootHeld = false;
+    input.consumeEdges = () => ({ pass: false, shoot: true, shootPower: 0.8, tackle: false, dash: false, pause: false, mute: false, restart: false });
+    input.mouseX = PITCH.x1; input.mouseY = PITCH.cy;
+    stepMatch(m, input, STEP);
+    const tele = m.ball.lastShot ? m.ball.lastShot.telegraph : null;
+    console.log(`(h) charge: held=${charged.toFixed(2)}s telegraph=${tele === null ? 'none' : tele.toFixed(2)}s (need telegraph > 0.3)`);
+  }
+  // --- post rattle: a ball driven into the top post sets the rattle
+  // state. Slow approach (300 px/s): a thunder ball moves 23 px/tick
+  // and can step over the 11 px post radius onto the far side, where the
+  // point check reads it as moving away — a V3-era tunneling edge, noted
+  // in the run report, not a V4 regression. The wiring under test here is
+  // stepBall 'post' -> match postRattle. ---
+  {
+    const m = createMatch(79, { mode: 'quick' });
+    m.screen = 'play';
+    const b = m.ball;
+    b.x = PITCH.x1 - 15; b.y = PITCH.cy - PITCH.goalHalf; // on the top post
+    b.vx = 300; b.vy = 0; b.z = 0; b.vz = 0; b.curve = 0; b.owner = null;
+    b.lastTouch = 'wasps'; // a shot ball always carries its last touch
+    b.lastShot = { team: 'wasps', thunder: true, distM: 30, time: 0 };
+    const input = demoInput();
+    let rattled = false;
+    for (let t = 0; t < 10; t += 1) {
+      stepMatch(m, input, STEP);
+      if (m.postRattle) { rattled = true; break; }
+      if (m.ball.owner !== null) break;
+    }
+    console.log(`(h) post rattle: ${rattled} (need true)`);
+  }
+}
+{
+  // (g) Sweeper-keeper rush: a through ball into the box pulls the keeper
+  // off his line. 10 trials: keeper must leave his line >=40 px.
+  let rushed = 0; let claimed = 0;
+  for (let i = 0; i < 10; i += 1) {
+    const m = createMatch(7000 + i * 13);
+    m.screen = 'play';
+    const keeper = teamPlayers(m.players, 'herons').find((p) => p.keeper);
+    const b = makeBall();
+    b.x = PITCH.x1 - 300; b.y = PITCH.cy + 40; // through ball into the box
+    b.vx = 520; b.vy = 0; b.lastShot = null; b.owner = null;
+    keeper.x = PITCH.x1 - 16; keeper.y = PITCH.cy;
+    const startX = keeper.x;
+    let minX = keeper.x; let caught = false;
+    for (let t = 0; t < 90 && !caught; t += 1) {
+      const res = stepKeeper(keeper, b, STEP, t * STEP, m.rng, false);
+      b.x += b.vx * STEP; b.y += b.vy * STEP;
+      b.vx *= Math.exp(-0.9 * STEP); b.vy *= Math.exp(-0.9 * STEP);
+      if (keeper.x < minX) minX = keeper.x;
+      if (res === 'catch') { caught = true; break; }
+      if (b.x > PITCH.x1 - 10) break; // reached the goal line unsmothered
+    }
+    if (startX - minX >= 40) rushed += 1;
+    if (caught) claimed += 1;
+  }
+  console.log(`(g) sweeper rush: keeper left his line >=40px in ${rushed}/10 trials, smothered the through ball ${claimed}/10 (need rush >=5)`);
 }

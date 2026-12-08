@@ -27,6 +27,10 @@ export function createMatch(seed, opts = {}) {
       p.side = p.team === 'wasps' ? 'left' : 'right';
       p.diving = false; p.diveTargetY = PITCH.cy; p.reactUntil = 0;
       p.longShotsFaced = 0; p.saves = 0; p.goalsConceded = 0;
+      // V4 anticipation state (keeper.js sets these at detection; they
+      // must exist BEFORE any read, or a read gets undefined -> NaN).
+      p.commitSide = 0; p.commitPredY = PITCH.cy; p.committedAt = 0;
+      p.rushing = false;
     }
   }
   const m = {
@@ -44,6 +48,15 @@ export function createMatch(seed, opts = {}) {
     tournamentIndex: 0, tournament: TOURNAMENT,
     pens: null, setPiece: null, setPieceWall: [],
     replayTrail: [], goalTimer: 0, keeperHoldUntil: 0,
+    // V4 cinematic specials: { phase: 'intro'|'flight'|'goal'|'replay',
+    // shooterId, special, until } — letterbox + zoom + slow-mo + intro card
+    // while a special flies, then a 3 s goal replay from a second angle.
+    cinematic: null, replayAt: 0, goalReplay: [],
+    // V4 shot feel: seconds the active shooter has held the shot (the
+    // keeper sets himself as you charge — a real telegraph trade-off).
+    charging: 0, chargeShooterId: null,
+    netRipple: null, // { team, until } — the net bulges after a goal
+    postRattle: null, // { x, y, until } — the post rattles after woodwork
     result: null, // { winner, scoreW, scoreH, reason }
     menuIndex: 0, muted: false,
   };
@@ -75,6 +88,10 @@ export function kickoffReset(m, team) {
   m.kickoffTeam = team;
   m.activeId = humanActive(m);
   m.replayTrail = [];
+  // V4: a new kick-off ends any cinematic beat, replay or juice state.
+  m.cinematic = null; m.replayAt = 0; m.goalReplay = [];
+  m.charging = 0; m.chargeShooterId = null;
+  m.netRipple = null; m.postRattle = null;
 }
 
 function humanActive(m) {
@@ -115,7 +132,15 @@ function onGoal(m, team) {
     kind: 'goal', text: 'GOAL!', sub: `${special ? special + ' — ' : ''}${TEAMS[team].name} ${m.score.wasps}–${m.score.herons}${mult > 1 ? `  +×${mult} BANKED` : ''}`,
     until: m.time + 2.6, fromM,
   };
-  m.screen = 'goal'; m.goalTimer = 2.6;
+  m.screen = 'goal'; m.goalTimer = 2.6 + JUICE.replaySec;
+  // V4: the GOAL graphic runs 2.6 s, then the game replays the goal for
+  // 3 s from a second angle (goal-mouth zoom, ghost ball on the trail).
+  m.replayAt = m.time + 2.6;
+  m.goalReplay = m.replayTrail.slice(-45);
+  // V4: the net ripples where the ball went in, and the cinematic beat
+  // carries into the goal screen (letterbox stays up through the replay).
+  m.netRipple = { team, until: m.time + JUICE.netRippleSec };
+  if (m.cinematic) m.cinematic.phase = 'goal';
   m.hitStopUntil = m.time + JUICE.hitStopMs / 1000;
   m.slowMoUntil = m.time + JUICE.slowMoSec;
   m.shakeUntil = m.time + JUICE.shakeSec;
@@ -264,6 +289,11 @@ export function stepMatch(m, input, dt) {
   if (m.screen === 'goal') {
     m.goalTimer -= dt;
     stepBallOnly(m, dt);
+    // V4: cross into the replay phase — the cinematic beat switches to
+    // the second-angle replay (the renderer reads the phase).
+    if (m.cinematic && m.cinematic.phase === 'goal' && m.time >= m.replayAt) {
+      m.cinematic.phase = 'replay';
+    }
     if (m.goalTimer <= 0) {
       m.screen = 'play';
       kickoffReset(m, m.score.wasps > m.score.herons ? 'herons' : 'wasps');
@@ -355,6 +385,32 @@ export function stepMatch(m, input, dt) {
     }
   }
 
+  // V4 shot feel: hold-to-charge. While the active shooter holds the
+  // shot button, the charge builds — and the keeper SETS himself, reading
+  // the shot better the longer it is held (a real telegraph trade-off:
+  // more power, but the keeper reacts faster and his dive line tightens).
+  // m.charging is read by shootHuman on the release tick, before this
+  // block resets it — so the value here is the previous tick's charge.
+  {
+    const carrierNow = carrierOf(m.players, m.ball);
+    if (input.shootHeld && carrierNow && carrierNow.id === m.activeId) {
+      if (m.chargeShooterId !== m.activeId) { m.chargeShooterId = m.activeId; m.charging = 0; }
+      m.charging += sdt;
+    } else {
+      m.charging = 0; m.chargeShooterId = null;
+    }
+  }
+
+  // V4 cinematic: the intro card runs ~0.9 s from the fire, then the
+  // flight phase carries the slow-mo to the goal line.
+  if (m.cinematic && m.cinematic.phase === 'intro' && m.time >= m.cinematic.until) {
+    m.cinematic.phase = 'flight';
+  }
+  // A special that ends without a goal (caught, cleared) ends the beat.
+  if (m.cinematic && (m.cinematic.phase === 'intro' || m.cinematic.phase === 'flight') && m.ball.owner !== null) {
+    m.cinematic = null;
+  }
+
   // Aftertouch: hold left/right for 0.4 s after a thunder shot to bend it.
   // Holding slams the Magnus curve to a strong value (a banana curve), so
   // the ball visibly bends while held and the keeper's read goes stale.
@@ -375,16 +431,37 @@ export function stepMatch(m, input, dt) {
 
   // Ball: glued to its carrier, else physics.
   stepBallOwner(m, sdt);
-  stepBall(m.ball, sdt);
+  // V4: woodwork rattles — the post shakes, CLANG flashes, crowd groans.
+  if (stepBall(m.ball, sdt) === 'post') {
+    m.postRattle = { x: m.ball.x, y: m.ball.y, until: m.time + JUICE.postRattleSec };
+    m.shakeUntil = Math.max(m.shakeUntil, m.time + 0.15);
+    emit(m, 'post');
+    say(m, 'OFF THE WOODWORK! THE POST RATTLES — SO CLOSE!', 2);
+  }
   tryPickup(m);
 
-  // Keepers (both teams).
+  // Keepers (both teams). timeScale stretches the keeper's reaction
+  // delay under cinematic slow-mo (sim-time, not wall-time); mates let a
+  // parry spill to a defender instead of always going for a corner.
   for (const team of ['wasps', 'herons']) {
     const k = teamPlayers(m.players, team).find((p) => p.keeper);
     const screened = countNear(m.ball, m.players, 60) >= 3;
-    const res = stepKeeper(k, m.ball, sdt, m.time, m.rng, screened);
-    if (res === 'catch') { emit(m, 'save', { team }); say(m, 'KEEPER CLAIMS IT — NORMAL SHOTS DO NOT BEAT HIM. USE A SPECIAL.', 2.5); }
-    if (res === 'parry') { emit(m, 'parry', { team }); say(m, 'PARRIED OUT FOR A CORNER — NEVER BACK INTO THE BOX.', 2); }
+    const mates = teamPlayers(m.players, team).filter((p) => !p.keeper);
+    const res = stepKeeper(k, m.ball, sdt, m.time, m.rng, screened, slow, mates);
+    if (res === 'catch') {
+      emit(m, 'save', { team });
+      // A rush claim (through ball, no last shot) reads differently from
+      // a shot claim — the keeper came off his line to sweep it up.
+      say(m, m.ball.lastShot ? 'KEEPER CLAIMS IT — NORMAL SHOTS DO NOT BEAT HIM. USE A SPECIAL.' : 'KEEPER OFF HIS LINE — SWEEPS UP THE THROUGH BALL!', 2.5);
+      m.cinematic = null;
+    }
+    if (res === 'parry') {
+      emit(m, 'parry', { team });
+      say(m, 'PARRIED OUT — SECOND BALL! SOMEBODY GET TO IT!', 2);
+      // The rebound is a loose ball now, not a thunder ball in flight.
+      m.ball.lastShot = null;
+      m.cinematic = null;
+    }
   }
 
   // Keeper distribution: held ball goes out to a mate after 0.8 s.
@@ -482,6 +559,8 @@ function maybeSurge(m, team) {
 
 function resolveOut(m, kind) {
   const b = m.ball;
+  // A dead ball ends the cinematic beat.
+  m.cinematic = null;
   const attacking = b.lastTouch;
   const other = attacking === 'wasps' ? 'herons' : 'wasps';
   if (kind === 'touch') {
@@ -524,14 +603,28 @@ function shootHuman(m, active, edges, input) {
     say(m, `NOT ENOUGH GAUGE — ${captain ? 'CAPTAIN SPECIAL NEEDS 70' : 'SPECIAL NEEDS 40'}. PASS AND TACKLE TO FILL IT.`, 2);
   }
   const tx = input.mouseX; const ty = input.mouseY;
+  // V4: the charge telegraphs the shot — how long the shooter held it
+  // (m.charging was built up over previous ticks; this tick releases it).
+  const telegraph = Math.min(1.2, m.charging || 0);
   if (thunder) {
     m.gauge.wasps -= cost;
     doThunderShot(m.ball, active, tx, ty, m.rng, captain);
     m.ball.lastShot.captain = captain;
+    m.ball.lastShot.telegraph = telegraph;
+    // V4 CINEMATIC BEAT: hit-stop on thunder contact, then the intro card
+    // + zoom on the shooter, slow-mo flight, keeper dive in slow motion.
+    m.hitStopUntil = m.time + JUICE.hitStopMs / 1000;
+    m.slowMoUntil = m.time + JUICE.cineSlowSec;
+    m.cinematic = {
+      phase: 'intro', shooterId: active.id,
+      special: captain ? 'THUNDERBOLT' : 'THUNDERSTRIKE',
+      until: m.time + JUICE.cineIntroSec,
+    };
     emit(m, 'thunder', { captain });
     say(m, captain ? 'THUNDERBOLT! THE CAPTAIN BENDS IT FROM 35 METRES!' : 'THUNDERSTRIKE! BLAZING LONG SHOT!', 2.5);
   } else {
     doShoot(m.ball, active, tx, ty, edges.shootPower, false, m.rng);
+    m.ball.lastShot.telegraph = telegraph;
     emit(m, 'shot', { team: 'wasps' });
   }
   gainGauge(m, 'wasps', GAUGE.shot);
@@ -563,6 +656,14 @@ function aiCarrierAct(m, carrier, edges) {
   if (distGoal > 250 && distGoal < 420 && m.gauge.herons >= GAUGE.specialCost && r < 0.012) {
     const aimY = PITCH.cy + (m.rng() < 0.5 ? -1 : 1) * 30;
     doThunderShot(m.ball, carrier, gx, aimY, m.rng, false);
+    m.ball.lastShot.telegraph = 0;
+    // V4: the AI special gets the same cinematic beat (hit-stop + slow-mo).
+    m.hitStopUntil = m.time + JUICE.hitStopMs / 1000;
+    m.slowMoUntil = m.time + JUICE.cineSlowSec;
+    m.cinematic = {
+      phase: 'intro', shooterId: carrier.id, special: 'THUNDERSTRIKE',
+      until: m.time + JUICE.cineIntroSec,
+    };
     m.gauge.herons -= GAUGE.specialCost;
     gainGauge(m, 'herons', GAUGE.shot); m.stats.herons.shots += 1;
     emit(m, 'thunder', { team: 'herons' });
@@ -612,7 +713,10 @@ function stepPenalties(m, input, edges, dt) {
   const keeper = playerById(m.players, p.keeperId);
   const screened = false;
   stepKeeper(keeper, m.ball, dt, m.time, m.rng, screened);
-  stepBall(m.ball, dt);
+  if (stepBall(m.ball, dt) === 'post') {
+    m.postRattle = { x: m.ball.x, y: m.ball.y, until: m.time + JUICE.postRattleSec };
+    emit(m, 'post');
+  }
   p.timer += dt;
   const goal = ballGoal(m.ball);
   if (goal) { resolvePenaltyKick(m, true); return; }
@@ -645,7 +749,11 @@ function stepSetPiece(m, input, edges, dt) {
   }
   // Aftertouch bends the free kick.
   if (input.moveX !== 0) m.ball.curve = input.moveX * BALL.aftertouchCurve;
-  stepBall(m.ball, dt);
+  if (stepBall(m.ball, dt) === 'post') {
+    m.postRattle = { x: m.ball.x, y: m.ball.y, until: m.time + JUICE.postRattleSec };
+    emit(m, 'post');
+    say(m, 'OFF THE WOODWORK! THE POST RATTLES — SO CLOSE!', 2);
+  }
   sp.timer += dt;
   const goal = ballGoal(m.ball);
   if (goal) { resolveSetPieceKick(m, true); return; }
@@ -667,4 +775,12 @@ export function forceThunderGoalSetup(m) {
   m.screen = 'play';
   doThunderShot(m.ball, shooter, PITCH.x1, PITCH.cy - 30, m.rng, true);
   m.ball.lastShot.time = m.time;
+  m.ball.lastShot.telegraph = 0;
+  // V4: the staged special carries the same cinematic beat as a live one.
+  m.hitStopUntil = m.time + JUICE.hitStopMs / 1000;
+  m.slowMoUntil = m.time + JUICE.cineSlowSec;
+  m.cinematic = {
+    phase: 'intro', shooterId: shooter.id, special: 'THUNDERBOLT',
+    until: m.time + JUICE.cineIntroSec,
+  };
 }
