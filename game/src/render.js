@@ -2,12 +2,12 @@
 // The draw: fixed-timestep state + render interpolation lerp(prev, cur,
 // alpha), camera punch-in on thunder goals, shake, hit-stop flash, ball
 // trail + shadow + height, GOAL graphic + replay strip, crowd + confetti.
-import { GAUGE, TEAMS } from './config.js';
+import { GAUGE, PITCH, TEAMS } from './config.js';
 import { drawPitch } from './pitch.js';
 import { drawCrowd, drawParticles } from './crowd.js';
 import { drawTicker } from './commentary.js';
 import {
-  bankMultFor, drawEffectBall, drawShooterAura, drawSpecialCard,
+  bankMultFor, drawBolt, drawEffectBall, drawShooterAura, drawSpecialCard,
   drawThunderTrail, specialOf, thunderGoal, thunderInFlight,
 } from './showcase.js';
 import {
@@ -219,9 +219,26 @@ export function drawGame(ctx, m, alpha, time, parts, ui) {
       drawShooterAura(ctx, lerp(shooter.px, shooter.x, alpha), lerp(shooter.py, shooter.y, alpha), time, `⚡ ${sp2.name}`);
     }
   }
+  // Lightning strikes at the goal mouth the thunder ball is heading for
+  // (V3 polish): fixed positions, pure drawing — the frame's electricity
+  // reads even at contact-sheet size.
+  if (thunderInFlight(m)) {
+    drawBolt(ctx, PITCH.x1 - 26, PITCH.cy - PITCH.goalHalf - 52, 44, '#fff7cc');
+    drawBolt(ctx, PITCH.x1 - 26, PITCH.cy + PITCH.goalHalf + 8, 44, '#ffd34d');
+  }
   drawParticles(ctx, parts);
   drawAim(ctx, m, ui);
   ctx.restore();
+
+  // Cinematic vignette (V3 polish): depth on play frames — screen space,
+  // deterministic, HUD stays bright because it is drawn after this.
+  if (m.screen === 'play') {
+    const vg = ctx.createRadialGradient(640, 360, 260, 640, 360, 780);
+    vg.addColorStop(0, 'rgba(0,0,0,0)');
+    vg.addColorStop(1, 'rgba(0,0,0,0.20)');
+    ctx.fillStyle = vg;
+    ctx.fillRect(0, 0, 1280, 720);
+  }
 
   // HUD + screens — screen space, never zoomed or shaken. The full-time
   // screen carries its own score, so the scoreboard + gauges stay off it

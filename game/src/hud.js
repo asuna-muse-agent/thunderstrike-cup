@@ -204,6 +204,14 @@ export function drawTeamSheet(ctx, m) {
 export function drawFullTime(ctx, m) {
   ctx.fillStyle = 'rgba(3,18,6,0.86)';
   ctx.fillRect(0, 0, 1280, 720);
+  // Celebration confetti (V3 polish): deterministic fixed pattern, so the
+  // staged frame is identical every render.
+  const confettiColors = ['#f5a623', '#0e9594', '#ffffff', '#ffd34d', '#ff6b6b'];
+  for (let i = 0; i < 70; i += 1) {
+    ctx.fillStyle = confettiColors[i % confettiColors.length];
+    const s = 5 + (i % 3) * 3;
+    ctx.fillRect((i * 197) % 1280, (i * 131) % 300, s, s * 0.6);
+  }
   const r = m.result || { winner: null, scoreW: m.score.wasps, scoreH: m.score.herons, reason: 'FULL TIME' };
   ctx.textAlign = 'center';
   ctx.fillStyle = r.winner === 'wasps' ? '#ffd34d' : '#ff6b6b';
@@ -215,6 +223,10 @@ export function drawFullTime(ctx, m) {
   ctx.fillText(r.reason, 640, 258);
   ctx.fillText(`THUNDER BANK — WASPS ${m.bank.wasps} pts · ${opponentShort(m)} ${m.bank.herons} pts`, 640, 290);
   ctx.fillText(`SHOTS ${m.stats.wasps.shots}–${m.stats.herons.shots} · PASSES ${m.stats.wasps.passes}–${m.stats.herons.passes} · TACKLES ${m.stats.wasps.tackles}–${m.stats.herons.tackles}`, 640, 320);
+  if (r.winner === 'wasps') {
+    ctx.fillStyle = '#ffd34d'; ctx.font = 'bold 24px Arial, sans-serif';
+    ctx.fillText('★ CUP WINNERS — THUNDERSTRIKE CUP CHAMPIONS ★', 640, 440);
+  }
   if (m.mode === 'tournament' && r.winner === 'wasps' && m.tournamentIndex < 2) {
     ctx.fillStyle = '#ffd34d'; ctx.font = 'bold 22px Arial, sans-serif';
     ctx.fillText(`THROUGH TO THE ${m.tournament[m.tournamentIndex + 1].round} vs ${m.tournament[m.tournamentIndex + 1].opponent.toUpperCase()}!`, 640, 380);
